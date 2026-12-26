@@ -26,6 +26,7 @@ import {
   type CourseGradesResult,
   type MaterialCategory,
   currentLetterGrade,
+  isLmsReported,
 } from "@hayzen/core";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -116,7 +117,8 @@ function NumberCell(props: {
   readonly max: number;
   readonly label: string;
   readonly onCommit: (value: number | null) => Promise<void>;
-  readonly disabled?: boolean;
+  /** Why the value is read-only. */
+  readonly locked?: string | undefined;
   readonly placeholder?: string;
 }) {
   const errorId = useId();
@@ -146,9 +148,13 @@ function NumberCell(props: {
     }
   };
 
-  if (props.disabled) {
+  if (props.locked) {
     return (
-      <span className="nums inline-block w-[4.25rem] px-1.5 text-right">
+      <span
+        className="nums inline-block w-[4.25rem] px-1.5 text-right"
+        aria-label={`${props.label}: ${props.value === null ? "none" : `${props.value}%`}`}
+        title={props.locked}
+      >
         {props.value === null ? "—" : `${props.value}%`}
       </span>
     );
@@ -690,6 +696,7 @@ function AssessmentTable(props: {
                       value={a.weight}
                       max={100}
                       label={`Weight of ${a.title}`}
+                      locked={isLmsReported(a, "weight") ? `From ${lms}` : undefined}
                       onCommit={(weight) => update(a, { weight })}
                     />
                   )}
@@ -699,6 +706,7 @@ function AssessmentTable(props: {
                     value={a.score}
                     max={150}
                     label={`Score on ${a.title}`}
+                    locked={isLmsReported(a, "score") ? `From ${lms}` : undefined}
                     onCommit={(score) => update(a, { score })}
                     placeholder="add"
                   />
@@ -1613,7 +1621,9 @@ function CourseDetail({ courseId }: { readonly courseId: string }) {
               Weights add up to {pct(s.totalWeight)}, not 100%
               {items.some((a) => a.drop === "student")
                 ? ", without what you dropped."
-                : ". Fix them above so projections can be trusted."}
+                : items.every((a) => droppedIds.has(a.id) || isLmsReported(a, "weight"))
+                  ? ". Add what's missing, such as a final exam, so projections can be trusted."
+                  : ". Fix them above so projections can be trusted."}
             </p>
           )}
         </div>

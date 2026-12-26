@@ -15,6 +15,7 @@ import {
   getLocalParts,
   getUniversity,
   isDropped,
+  isLmsReported,
   lmsName,
 } from "@hayzen/core";
 import { AlertCircle, Check, ExternalLink, Trash2 } from "lucide-react";
@@ -278,6 +279,7 @@ function ItemEditor({
   const selectedCategory =
     categoryId && categoryId !== "none" ? categories.find((c) => c.id === categoryId) : undefined;
   const categoryManaged = Boolean(selectedCategory);
+  const weightLocked = assessment !== undefined && isLmsReported(assessment, "weight");
   const assessmentLms = lmsName(
     getUniversity(courses.find((c) => c.id === assessment?.courseId)?.universityId ?? "carleton"),
   );
@@ -354,7 +356,7 @@ function ItemEditor({
       return;
     }
     let w: number | null;
-    if (categoryManaged) {
+    if (categoryManaged || weightLocked) {
       w = assessment?.weight ?? null;
     } else {
       const parsed = parseScoreInput(weight);
@@ -475,7 +477,8 @@ function ItemEditor({
                       font="mono"
                       inputMode="decimal"
                       value={weight}
-                      disabled={leftOut}
+                      disabled={weightLocked || leftOut}
+                      title={weightLocked ? "From your university" : undefined}
                       onChange={(e) => {
                         setWeight(e.target.value);
                         if (error) setError(null);
