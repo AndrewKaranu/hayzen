@@ -7,12 +7,22 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { OfflinePreviewTransport } from "~/rpc/offline";
-import { assessmentRestoreInput, LmsUpdates, Simulator, validateNumberCell } from "./course-detail";
+import {
+  AssessmentTable,
+  assessmentRestoreInput,
+  awaitsDate,
+  firstOpenTable,
+  LmsUpdates,
+  Simulator,
+  titleSaysCategory,
+  validateNumberCell,
+} from "./course-detail";
 
 const now = new Date("2026-10-14T14:00:00-04:00");
 vi.mock("~/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/store")>()),
   useHayzen: () => ({}),
+  useUi: () => ({}),
   useNow: () => now,
 }));
 
@@ -122,6 +132,125 @@ describe("course-detail inline number cell validation", () => {
     expect(validateNumberCell("88.5%", 150)).toEqual({ ok: true, value: 88.5 });
     expect(validateNumberCell("110", 150)).toEqual({ ok: true, value: 110 });
     expect(validateNumberCell("100", 100)).toEqual({ ok: true, value: 100 });
+  });
+});
+
+describe("course-detail assessment table", () => {
+  it("says a category only when the title does not", () => {
+    for (const [title, category] of [
+      ["Assignment 1: Relational Algebra", "Assignments"],
+      ["In class quiz 3", "In Class Quizzes"],
+      ["Final Exam", "Final Exam"],
+      ["Midterm Exam", "Midterm"],
+      ["Présentation 2", "Présentations"],
+    ] as const)
+      expect(titleSaysCategory(title, category)).toBe(true);
+    for (const [title, category] of [
+      ["Lab 3", "Participation"],
+      ["Test 1", "Term tests and labs"],
+      ["Classwork 2", "Class"],
+      ["Report", "2026"],
+    ] as const)
+      expect(titleSaysCategory(title, category)).toBe(false);
+  });
+
+  it("names the columns once and leaves out what every row repeats", () => {
+    const demo = createDemoSemester(now);
+    const course = demo.courses[0]!;
+    const base = {
+      ...demo.assessments[0]!,
+      due: undefined,
+      score: null,
+      state: "graded" as const,
+      sourceIds: [demo.sources[0]!.id],
+    };
+    const items = [
+      { ...base, id: demo.assessments[1]!.id, title: "Open test", state: "upcoming" as const },
+      { ...base, id: demo.assessments[2]!.id, title: "Graded test", score: 80 },
+      { ...base, id: demo.assessments[3]!.id, title: "Excused test", state: "excused" as const },
+    ];
+    const render = (showColumnNames: boolean, showDue = true) =>
+      renderToStaticMarkup(
+        <AssessmentTable
+          title="Tests"
+          items={items}
+          course={course}
+          grades={evaluateCourseGrades(course, items)}
+          droppedIds={new Set()}
+          demo
+          onError={() => undefined}
+          showColumnNames={showColumnNames}
+          showDue={showDue}
+        />,
+      );
+    expect(render(true)).toContain("<thead><tr");
+    expect(render(false)).toContain('<thead class="sr-only">');
+    expect(render(true).match(/No date yet/g)).toHaveLength(1);
+    expect(render(true)).not.toContain(">Source<");
+    expect(render(true, false)).not.toContain(">Due<");
+    expect(render(true, false)).not.toContain("No date yet");
+  });
+
+  it("does not say No date yet for undated items that already closed or cannot be submitted", () => {
+    const demo = createDemoSemester(now);
+    const course = demo.courses[0]!;
+    const base = {
+      ...demo.assessments[0]!,
+      due: undefined,
+      score: null,
+      state: "upcoming" as const,
+      sourceIds: [],
+    };
+    const items = [
+      {
+        ...base,
+        id: demo.assessments[1]!.id,
+        title: "Closed quiz",
+        closesAt: parseDueAt("2026-10-01T12:00:00Z"),
+      },
+      {
+        ...base,
+        id: demo.assessments[2]!.id,
+        title: "Locked dropbox",
+        submittable: false,
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <AssessmentTable
+        title="Past / Missed"
+        items={items}
+        course={course}
+        grades={evaluateCourseGrades(course, items)}
+        droppedIds={new Set()}
+        demo
+        onError={() => undefined}
+        showColumnNames
+        showDue
+      />,
+    );
+    expect(html).not.toContain("No date yet");
+    expect(items.some((a) => awaitsDate(a, now))).toBe(false);
+    expect(awaitsDate({ ...base, id: demo.assessments[3]!.id, title: "Still open" }, now)).toBe(
+      true,
+    );
+  });
+
+  it("gives visible column names to the first table that starts open", () => {
+    const missed = [1, 2, 3, 4];
+    const excused = [5];
+    expect(
+      firstOpenTable([
+        { items: [], open: true },
+        { items: missed, open: false },
+        { items: excused, open: true },
+      ]),
+    ).toBe(excused);
+    expect(
+      firstOpenTable([
+        { items: missed, open: false },
+        { items: [], open: true },
+      ]),
+    ).toBe(missed);
   });
 });
 
