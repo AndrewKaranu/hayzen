@@ -5,11 +5,15 @@ import {
   buildPeopleSoftPostback,
   findFluidTargetPath,
   findPeopleSoftAction,
+  findConcordiaAuditGenerateAction,
+  hasCollapsedPeopleSoftAuditSections,
+  hasConcordiaAuditCareerSelector,
   isPeopleSoftNotAuthorized,
   isPeopleSoftSessionExpired,
   isUpcomingPeopleSoftTerm,
   matchesPeopleSoftComponentBase,
   parsePeopleSoftAcademicRequirements,
+  parseConcordiaAuditCareer,
   parsePeopleSoftClassSchedule,
   parsePeopleSoftCourseHistory,
   parsePeopleSoftDate,
@@ -822,6 +826,318 @@ describe("PeopleSoft Student Center holds", () => {
 });
 
 describe("PeopleSoft academic requirements", () => {
+  it("selects an unambiguous Concordia degree-bearing career, not continuing education", () => {
+    const selector = `<select id="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" name="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" onchange="submitAction_win0(document.win0,this.name,event)">
+      <option value="1">1 - Concordia University &gt; Undergraduate</option>
+      <option value="2">2 - Concordia University &gt; Continuing Education</option>
+      <option value="" selected>You must select a career to continue...</option>
+    </select><input type="button" id="DERIVED_SAA_DPR_SSS_PB_CHANGE" value="Generate" disabled>`;
+    expect(parseConcordiaAuditCareer(selector)).toEqual({
+      field: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+      value: "1",
+      selectAction: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+      alreadySelected: false,
+    });
+    expect(hasConcordiaAuditCareerSelector(selector)).toBe(true);
+    expect(findConcordiaAuditGenerateAction(selector)).toBeNull();
+    const enabled = selector.replace(" disabled", "");
+    expect(findConcordiaAuditGenerateAction(enabled)).toBe("DERIVED_SAA_DPR_SSS_PB_CHANGE");
+    const selected = enabled
+      .replace('value="1">', 'value="1" selected>')
+      .replace('value="" selected', 'value=""');
+    expect(parseConcordiaAuditCareer(selected)).toMatchObject({
+      alreadySelected: true,
+      selectAction: null,
+    });
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Independent")),
+    ).toBeNull();
+    expect(
+      findConcordiaAuditGenerateAction(
+        '<button id="DERIVED_SAA_DPR_SSS_PB_CHANGE">Generate Report</button>',
+      ),
+    ).toBe("DERIVED_SAA_DPR_SSS_PB_CHANGE");
+    expect(
+      findConcordiaAuditGenerateAction(
+        '<a id="DERIVED_SAA_DPR_SSS_PB_CHANGE" aria-disabled="true">Generate</a>',
+      ),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selector.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selector.replace("Undergraduate", "Continuing Education")),
+    ).toBeNull();
+    expect(
+      findConcordiaAuditGenerateAction(
+        enabled + '<input type="button" id="DERIVED_SAA_DPR_SSS_PB_CHANGE$0" value="Generate">',
+      ),
+    ).toBeNull();
+  });
+
+  it("accepts Concordia's actual nonempty career prompt without accepting unknown careers", () => {
+    const selector = `<select id="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" name="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" onchange="addchg_win0(this);submitAction_win0(this.form,this.id);">
+      <option value="CONCUUGRD">1 - Concordia University &gt; Undergraduate</option>
+      <option value="CONCUCCCE">2 - Concordia University &gt; Continuing Education</option>
+      <option value="CONCUYMSC" selected>You must select a career to continue…</option>
+    </select>`;
+    expect(parseConcordiaAuditCareer(selector)).toMatchObject({
+      value: "CONCUUGRD",
+      alreadySelected: false,
+      selectAction: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+    });
+    const selected = selector
+      .replace('value="CONCUUGRD">', 'value="CONCUUGRD" selected>')
+      .replace('value="CONCUYMSC" selected', 'value="CONCUYMSC"');
+    expect(parseConcordiaAuditCareer(selected)).toMatchObject({
+      value: "CONCUUGRD",
+      alreadySelected: true,
+    });
+    expect(
+      parseConcordiaAuditCareer(selector.replace("continue…", "continue&hellip;")),
+    ).not.toBeNull();
+    expect(
+      parseConcordiaAuditCareer(
+        selector.replace("You must select a career to continue…", "Other career"),
+      ),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+  });
+
+  it("retains Concordia credit-only sections without inventing an aggregate degree total", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Example completed elective", true) +
+        units(9, 9) +
+        section(3, 1, "Example outstanding elective (6 credits)", true) +
+        units(6, 0) +
+        reqCourse(1, "SYN 1234", "3.00", "Not Taken") +
+        section(3, 2, "Example ambiguous text", true) +
+        "<li>Units: 9 required, 3 taken, 2 needed</li>" +
+        section(3, 3, "Example nested status", true) +
+        "<p><strong><span>Not&nbsp;Satisfied:</span></strong> Complete <em>this course</em></p>" +
+        units(3, 0),
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, "src_audit" as never, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requiredCredits).toBeUndefined();
+    expect(audit.earnedCredits).toBeUndefined();
+    expect(
+      audit.requirements.map((r) => [r.title, r.status, r.requiredCredits, r.earnedCredits]),
+    ).toEqual([
+      ["Example degree · Example completed elective", "complete", 9, 9],
+      ["Example degree · Example outstanding elective (6 credits)", "incomplete", 6, 0],
+      ["Example degree · Example ambiguous text", "incomplete", undefined, undefined],
+      ["Example degree · Example nested status", "incomplete", 3, 0],
+    ]);
+    expect(audit.requirements[1]!.remainingCourses).toEqual(["SYN 1234"]);
+    expect(audit.requirements[2]!.summary).toContain("could not be verified");
+    expect(audit.requirements[3]!.summary).toBe("Complete this course");
+    const existing = parsePeopleSoftAcademicRequirements(html, "src_audit" as never);
+    expect(existing.requirements).toEqual([]);
+  });
+
+  it("reads only the Concordia report and keeps requirements past the first 60", () => {
+    const body = Array.from(
+      { length: 61 },
+      (_, i) => section(1, i, "Requirement " + i, true) + units(3, i === 60 ? 0 : 3),
+    ).join("");
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 80, "Outside the report", true) + units(9, 9) + form("SAA_SS_DPR_ADB", body),
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements[0]?.title).toBe("Requirement 0");
+    expect(report.requirements).toHaveLength(61);
+    expect(report.requirements[60]).toMatchObject({
+      title: "Requirement 60",
+      status: "incomplete",
+    });
+  });
+
+  it("does not infer completion from credits when a pending course has an unfamiliar code or a grade condition remains", () => {
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 0, "Examples", true) +
+        section(3, 0, "Transfer", true) +
+        units(3, 3) +
+        reqCourse(1, "Transfer credit", "3.00", "In Progress") +
+        section(3, 1, "Writing", true) +
+        units(3, 3) +
+        "<p>Minimum grade of C required</p>",
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements.map((r) => r.status)).toEqual(["in_progress", "incomplete"]);
+    expect(report.requirements[0]?.remainingCourses).toEqual([]);
+  });
+
+  it("never treats enrolled units or an additional unmet constraint as completed credit-only requirements", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Current enrollment covers the balance", true) +
+        units(6, 3) +
+        reqCourse(1, "SYN 201", "3.00", "In Progress") +
+        section(3, 1, "Current enrollment included in taken", true) +
+        units(6, 6) +
+        reqCourse(2, "SYN 202", "3.00", "In Progress") +
+        section(3, 2, "Non-unit constraint", true) +
+        units(6, 6) +
+        "<li>GPA: minimum 2.0 required, 1.0 taken</li>" +
+        section(3, 3, "Negative status in a div", true) +
+        units(6, 6) +
+        "<div>Not Satisfied - Minimum GPA not met</div>" +
+        section(3, 4, "Negative status in a span", true) +
+        units(6, 6) +
+        "<span>Status: Not Satisfied</span>" +
+        section(3, 5, "Legend", true) +
+        "<p>Shows <strong>Satisfied</strong><span> once grades post.</span></p>" +
+        units(6, 0) +
+        section(3, 6, "Four-number units unsupported", true) +
+        "<p>Not Satisfied: Example</p><li>Units: 9 required, 1 taken, 3 in progress, 5 needed</li>" +
+        section(3, 7, "Major Core Total Credits", true) +
+        units(45, 18) +
+        section(3, 8, "Total Credits", true) +
+        "<p>Not Satisfied: Example</p><li>Units: 90 required, 30 taken, 20 needed</li>",
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "in_progress",
+      "in_progress",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+    ]);
+    expect(audit.requirements[6]?.requiredCredits).toBeUndefined();
+    expect(audit.requirements[8]?.requiredCredits).toBeUndefined();
+    expect(audit.earnedCredits).toBeUndefined();
+    expect(audit.requiredCredits).toBeUndefined();
+  });
+
+  it("never upgrades a requirement from course-grid status or a contradictory section status", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Outstanding credits", true) +
+        units(6, 3) +
+        reqCourse(1, "SYN 101", "3.00", "Taken") +
+        "<td>Satisfied</td>" +
+        section(3, 1, "Current enrollment and unmet GPA", true) +
+        units(6, 6) +
+        "<li>GPA: minimum 2.0 required, 1.0 taken</li>" +
+        reqCourse(2, "SYN 102", "3.00", "In Progress") +
+        "<td>Satisfied</td><div>Satisfied: row status</div>" +
+        section(3, 2, "Contradictory section label", true) +
+        "<p><strong>Satisfied:</strong> section label</p>" +
+        units(6, 3) +
+        section(3, 3, "Writing skills", true) +
+        "<p><strong>Satisfied:</strong> Complete writing test</p>",
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "complete",
+    ]);
+    expect(audit.requirements[0]?.requiredCredits).toBe(6);
+    expect(audit.requirements[0]?.earnedCredits).toBe(3);
+    expect(audit.requirements[2]?.summary).toContain("status conflicts");
+    expect(audit.requirements[3]?.summary).toBe("Complete writing test");
+  });
+
+  it("never resolves conflicting credit lines by accepting the last or first convenient value", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example", true) +
+        section(3, 0, "Conflicting lines", true) +
+        units(6, 6) +
+        units(6, 3) +
+        units(6, 6) +
+        section(3, 1, "Complete repeated lines", true) +
+        units(6, 6) +
+        units(6, 6) +
+        section(3, 2, "Invalid before valid", true) +
+        "<li>Units: 6 required, 3 taken, 0 needed</li>" +
+        units(6, 6) +
+        section(3, 3, "Conflicting explicit status", true) +
+        "<p>Satisfied: Example</p>" +
+        units(6, 6) +
+        units(6, 3),
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "incomplete",
+      "complete",
+      "incomplete",
+      "incomplete",
+    ]);
+    expect(audit.requirements.map((r) => r.earnedCredits)).toEqual([
+      undefined,
+      6,
+      undefined,
+      undefined,
+    ]);
+    expect(audit.requirements[0]?.summary).toContain("could not be verified");
+  });
+
+  it("considers every pagination range and ignores non-report content after the form", () => {
+    const html =
+      form(
+        "SAA_SS_DPR_ADB",
+        section(1, 0, "Example", true) +
+          section(3, 0, "Multiple ranges", true) +
+          units(6, 0) +
+          "<span>1-1 OF 1</span><span>1-1 OF 3</span>" +
+          reqCourse(1, "SYN 101", "3.00", "Not Taken") +
+          section(3, 1, "Completed", true) +
+          units(6, 6) +
+          "<script>const ignored = '<li>GPA: not satisfied</li><li>Units: 6 required, 0 taken, 6 needed</li> 1-10 OF 100';</script><style>/* <li>Minimum: not satisfied</li> */</style>",
+      ) + "<p>Not Satisfied: report legend after the form</p>";
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements[0]?.summary).toContain("listed courses may be incomplete");
+    expect(audit.requirements[1]?.status).toBe("complete");
+  });
+
+  it("notes potentially incomplete course options without treating client-side pagination as omitted rows", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example", true) +
+        units(6, 0) +
+        "<span>1-1 OF 2</span>" +
+        reqCourse(1, "SYN 101", "3.00", "Not Taken"),
+    );
+    const parse = (text: string) =>
+      parsePeopleSoftAcademicRequirements(text, undefined, { inferStatusFromCreditProgress: true })
+        .requirements[0];
+    expect(parse(html)?.summary).toContain("listed courses may be incomplete");
+    expect(
+      parse(html.replace("</form>", reqCourse(2, "SYN 102", "3.00", "Not Taken") + "</form>"))
+        ?.summary,
+    ).not.toContain("listed courses may be incomplete");
+    expect(hasCollapsedPeopleSoftAuditSections(section(3, 0, "Example", false))).toBe(true);
+    expect(hasCollapsedPeopleSoftAuditSections(section(3, 0, "Example", true))).toBe(false);
+  });
+
   it("lists leaf requirements under their group with units and the courses still open", () => {
     const audit = parsePeopleSoftAcademicRequirements(REQUIREMENTS, "src_audit" as never);
     expect(audit.runDate).toBe("2026-11-21");
