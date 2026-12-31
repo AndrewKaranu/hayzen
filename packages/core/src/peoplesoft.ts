@@ -18,7 +18,7 @@ import { parseBannerClockTime } from "./banner.js";
 import { countsInAverage, finalGradePoints, isFailingGrade } from "./cgpa.js";
 import { escapeRegExp } from "./clean.js";
 import { MCMASTER_COURSE_PATTERN } from "./courses.js";
-import { removeElementBlocks, stripHtml, validateIsoDate } from "./html-text.js";
+import { elementBlocks, removeElementBlocks, stripHtml, validateIsoDate } from "./html-text.js";
 import { diffCalendarDays } from "./time.js";
 import type { UniversityProfile } from "./universities.js";
 
@@ -1526,6 +1526,33 @@ function auditDisabled(tag: string): boolean {
   return /(?:^|\s)disabled(?:\s|=|>|$)/i.test(tag) || auditAttr(tag, "aria-disabled") === "true";
 }
 
+/** Use only the complete win0 form, or a report fragment returned without a form. */
+export function concordiaAuditPage(html: string): string {
+  const page = removeElementBlocks(removeElementBlocks(html, "style"), "script").replace(
+    /<!--[\s\S]*?(?:-->|$)/g,
+    "",
+  );
+  if (!/<form\b/i.test(page)) return page;
+  for (const form of elementBlocks(page, "form")) {
+    if (/\sname\s*=\s*(?:"win0"|'win0'|win0(?=\s|$))/i.test(form.attrs))
+      return page.slice(form.start, form.end);
+  }
+  return "";
+}
+
+export function findConcordiaAuditExpandAction(html: string): string | null {
+  for (const [tag] of html.matchAll(/<input\b[^<>]*>/gi)) {
+    const id = auditAttr(tag, "id");
+    if (
+      /^DERIVED_SAA_DPR_SSS_EXPAND_ALL(?:\$\d+\$?)?$/.test(id) &&
+      !auditDisabled(tag) &&
+      /\btype\s*=\s*["']?button\b/i.test(tag)
+    )
+      return id;
+  }
+  return null;
+}
+
 /** Structural marker, independent of the translated instructions or whether a report is open. */
 export function hasConcordiaAuditCareerSelector(html: string): boolean {
   return Array.from(html.matchAll(/<select\b([^>]*)>/gi)).some((m) =>
@@ -1643,15 +1670,7 @@ export function parsePeopleSoftAcademicRequirements(
   sourceId?: SourceId,
   options: { readonly inferStatusFromCreditProgress?: boolean } = {},
 ): DegreeAuditSummary {
-  if (options.inferStatusFromCreditProgress) {
-    // Do not parse hidden script/style text or a page-level legend outside the report form.
-    html = removeElementBlocks(removeElementBlocks(html, "style"), "script");
-    const reportForm = /<form\b[^>]*\bname\s*=\s*["']?win0["'\s>]/i.exec(html);
-    if (reportForm) {
-      const end = html.toLowerCase().indexOf("</form", reportForm.index + reportForm[0].length);
-      if (end >= 0) html = html.slice(0, end);
-    }
-  }
+  if (options.inferStatusFromCreditProgress) html = concordiaAuditPage(html);
   const page = psPage(html);
   const events: AdvisementEvent[] = [];
   const lowerHtml = options.inferStatusFromCreditProgress ? html.toLowerCase() : "";
@@ -1738,7 +1757,7 @@ export function parsePeopleSoftAcademicRequirements(
     otherConstraint?: boolean;
     summary?: string;
     units?: { required: number; taken: number; needed: number; explicitProgress: boolean };
-    courses: Array<{ code: string; units: number; state: "taken" | "in_progress" | "open" }>;
+    courses: Array<{ code: string | null; units: number; state: "taken" | "in_progress" | "open" }>;
   }
   const sections: Section[] = [];
   let group = "";
@@ -1764,7 +1783,6 @@ export function parsePeopleSoftAcademicRequirements(
       if (summary) current.summary = summary;
     } else if (ev.kind === "units" && (!current.units || options.inferStatusFromCreditProgress)) {
       current.creditLinePresent = true;
-      const nums = [...ev.text.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((x) => parseUnits(x[1]!));
       const explicit = options.inferStatusFromCreditProgress
         ? /^(\d+(?:[.,]\d+)?)\s+(?:required|requis(?:es)?)\s*[,;]\s*(\d+(?:[.,]\d+)?)\s+(?:taken|earned|obtenu(?:es|s)?)\s*[,;]\s*(\d+(?:[.,]\d+)?)\s+(?:needed|remaining|restant(?:es|s)?)[.\s]*$/i.exec(
             ev.text,
@@ -1793,7 +1811,9 @@ export function parsePeopleSoftAcademicRequirements(
         }
       } else if (options.inferStatusFromCreditProgress) {
         current.conflictingCredits = true;
-      } else if (nums.length >= 3) {
+      } else {
+        const nums = [...ev.text.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((x) => parseUnits(x[1]!));
+        if (nums.length < 3) continue;
         current.units = {
           required: nums[0]!,
           taken: nums[1]!,
@@ -1804,18 +1824,15 @@ export function parsePeopleSoftAcademicRequirements(
     } else if (ev.kind === "course" && ev.row) {
       current.courseEventSeen = true;
       const code = normalizeCourseCode(page.text(`CRSE_NAME$span$${ev.row}`));
-      if (!code) continue;
       const alt = imageAlt(page.inner(`win0divCRSE_STAT$${ev.row}`));
+      const inProgress = /progress|en cours/i.test(alt);
+      if (!code && !(options.inferStatusFromCreditProgress && inProgress)) continue;
       const units = parseUnits(page.text(`CRSE_UNITS$${ev.row}`));
       current.courses.push({
         code,
         units: Number.isFinite(units) ? units : 0,
         // "Planned" (Planifié) and any other legend icon still count as not taken.
-        state: /progress|en cours/i.test(alt)
-          ? "in_progress"
-          : isTakenStatus(alt)
-            ? "taken"
-            : "open",
+        state: inProgress ? "in_progress" : isTakenStatus(alt) ? "taken" : "open",
       });
     }
   }
@@ -1834,7 +1851,7 @@ export function parsePeopleSoftAcademicRequirements(
           (match) =>
             /^(?:GPA|Courses?|Minimum|Average|Moyenne|Cours)\b/i.test(stripHtml(match[1]!)),
         ) ||
-        /\b(?:minimum\s+[^.]{0,80}\bGPA|GPA\s+[^.]{0,80}\bnot met|additional conditions?\s+not met)\b/i.test(
+        /\b(?:minimum\s+(?:grade\b|[^.]{0,80}\bGPA)|GPA\s+[^.]{0,80}\bnot met|additional conditions?\s+not met)\b/i.test(
           text,
         );
       // PeopleUX may paginate in the browser with all rows present in the raw response.
@@ -1883,7 +1900,8 @@ export function parsePeopleSoftAcademicRequirements(
     return !(s.kind === "group" && next?.kind === "sub");
   });
 
-  const requirements: DegreeAuditRequirement[] = leafSections.slice(0, 60).map((s) => {
+  const listed = options.inferStatusFromCreditProgress ? leafSections : leafSections.slice(0, 60);
+  const requirements: DegreeAuditRequirement[] = listed.map((s) => {
     const inProgressUnits = s.courses
       .filter((c) => c.state === "in_progress")
       .reduce((n, c) => n + c.units, 0);
@@ -1905,7 +1923,9 @@ export function parsePeopleSoftAcademicRequirements(
       s.kind === "group" || childTitle === s.group
         ? s.group
         : `${s.group} · ${childTitle || s.title}`;
-    const candidates = [...new Set(s.courses.filter((c) => c.state === "open").map((c) => c.code))];
+    const candidates = [
+      ...new Set(s.courses.flatMap((c) => (c.state === "open" && c.code ? [c.code] : []))),
+    ];
     const summary = [
       s.summary,
       options.inferStatusFromCreditProgress &&

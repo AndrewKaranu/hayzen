@@ -944,6 +944,40 @@ describe("PeopleSoft academic requirements", () => {
     expect(existing.requirements).toEqual([]);
   });
 
+  it("reads only the Concordia report and keeps requirements past the first 60", () => {
+    const body = Array.from(
+      { length: 61 },
+      (_, i) => section(1, i, "Requirement " + i, true) + units(3, i === 60 ? 0 : 3),
+    ).join("");
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 80, "Outside the report", true) + units(9, 9) + form("SAA_SS_DPR_ADB", body),
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements[0]?.title).toBe("Requirement 0");
+    expect(report.requirements).toHaveLength(61);
+    expect(report.requirements[60]).toMatchObject({
+      title: "Requirement 60",
+      status: "incomplete",
+    });
+  });
+
+  it("does not infer completion from credits when a pending course has an unfamiliar code or a grade condition remains", () => {
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 0, "Examples", true) +
+        section(3, 0, "Transfer", true) +
+        units(3, 3) +
+        reqCourse(1, "Transfer credit", "3.00", "In Progress") +
+        section(3, 1, "Writing", true) +
+        units(3, 3) +
+        "<p>Minimum grade of C required</p>",
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements.map((r) => r.status)).toEqual(["in_progress", "incomplete"]);
+    expect(report.requirements[0]?.remainingCourses).toEqual([]);
+  });
+
   it("never treats enrolled units or an additional unmet constraint as completed credit-only requirements", () => {
     const html = form(
       "SAA_SS_DPR_ADB",

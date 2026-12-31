@@ -125,6 +125,8 @@ The York University (Keele Campus) profile uses `https://eclass.yorku.ca` for Mo
 
 Concordia University (Montreal) uses `https://moodle.concordia.ca/moodle/` for Moodle and `https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/` for PeopleSoft Student Centre components. Students sign in separately for each service. Moodle requests stay on the Moodle origin.
 
+On 2026-12-31, Concordia degree audit sync added a career selection to Student Centre postbacks. Hayzen submits the form state and the single eligible career only to the configured Academic Requirements component. The career value stays out of the saved audit.
+
 The opt-in Moodle driver reads active courses and timeline events from the configured HTTPS dashboard. A script in an isolated world uses the current session for two allowlisted same-origin AJAX calls. It rejects redirects, caps each response at 4 MiB and keeps the session key inside the university window. Hayzen does not request a separate Moodle token.
 
 ## Encrypted academic snapshots

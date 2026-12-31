@@ -2866,6 +2866,27 @@ describe("Concordia audit state validation", () => {
       "error",
     ],
     ["missing Generate", [response(form("1", chooser()))], "error"],
+    [
+      "Generate outside the career form",
+      [response(form("1", chooser()) + generateButton)],
+      "error",
+    ],
+    [
+      "Generate inside a script",
+      [response(form("1", chooser() + `<script>const template = '${generateButton}';</script>`))],
+      "error",
+    ],
+    [
+      "different PeopleSoft component",
+      [response(selected.replace("SAA_SS_DPR_ADB", "SSS_STUDENT_CENTER"))],
+      "error",
+    ],
+    ["truncated report", [response(form("1", expanded).replace("</form>", ""))], "error"],
+    [
+      "an unrelated Expand All control",
+      [response(generated.replace(expand, "OTHER_EXPAND_ALL"))],
+      "error",
+    ],
     ["generate without selector", [response(form("1", generateButton))], "error"],
     [
       "missing selection postback handler",
