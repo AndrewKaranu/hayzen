@@ -17,6 +17,9 @@ import {
   buildPeopleSoftPostback,
   computeCgpaSummary,
   findFluidTargetPath,
+  findConcordiaAuditGenerateAction,
+  hasConcordiaAuditCareerSelector,
+  hasCollapsedPeopleSoftAuditSections,
   findPeopleSoftAction,
   isPeopleSoftNotAuthorized,
   isPeopleSoftSessionExpired,
@@ -25,6 +28,7 @@ import {
   MCMASTER_EXAM_COMPONENT,
   matchesPeopleSoftComponentBase,
   parseMcMasterExamEvents,
+  parseConcordiaAuditCareer,
   parseMcMasterExamSchedule,
   parsePeopleSoftAcademicRequirements,
   parsePeopleSoftAcademicProgram,
@@ -906,8 +910,73 @@ export async function syncPeopleSoftAudit(
     }
     // Satisfied groups arrive collapsed without a status; "Expand All" shows every one.
     let html = first.html;
+    const concordia = universityId === "concordia";
+    let expectedCareerValue: string | undefined;
+    if (concordia && hasConcordiaAuditCareerSelector(html)) {
+      const ambiguous = () =>
+        new HayzenRpcError(
+          "Unavailable",
+          "Could not identify one degree-bearing academic career. Open your report in Student Centre.",
+        );
+      let choice = parseConcordiaAuditCareer(html);
+      if (!choice) throw ambiguous();
+      const selectedValue = choice.value;
+      expectedCareerValue = selectedValue;
+      if (!choice.alreadySelected) {
+        // An open report associated with another career cannot be trusted. Only switch before generation.
+        if (findPeopleSoftAction(html, "_EXPAND_ALL")) throw ambiguous();
+        const selectorForm = parsePeopleSoftForm(html);
+        if (!choice.selectAction || !selectorForm) throw ambiguous();
+        const selected = await portal(
+          selectorForm.action ?? audit.academicRequirements,
+          buildPeopleSoftPostback(selectorForm, choice.selectAction, {
+            [choice.field]: choice.value,
+          }),
+        );
+        if (selected.status !== 200 || isPeopleSoftNotAuthorized(selected.html))
+          throw new HayzenRpcError(
+            "Unavailable",
+            "Could not select the degree-bearing academic career.",
+          );
+        html = selected.html;
+        choice = parseConcordiaAuditCareer(html);
+        if (!choice?.alreadySelected || choice.value !== selectedValue) throw ambiguous();
+      }
+      if (!findPeopleSoftAction(html, "_EXPAND_ALL")) {
+        const generate = findConcordiaAuditGenerateAction(html);
+        const generateForm = parsePeopleSoftForm(html);
+        if (!generate || !generateForm)
+          throw new HayzenRpcError(
+            "Unavailable",
+            "Could not find the enabled Generate academic requirements action.",
+          );
+        const report = await portal(
+          generateForm.action ?? audit.academicRequirements,
+          buildPeopleSoftPostback(generateForm, generate, { [choice.field]: choice.value }),
+        );
+        if (report.status !== 200 || isPeopleSoftNotAuthorized(report.html))
+          throw new HayzenRpcError("Unavailable", "Generating academic requirements failed.");
+        html = report.html;
+        if (hasConcordiaAuditCareerSelector(html)) {
+          const reportedCareer = parseConcordiaAuditCareer(html);
+          if (!reportedCareer?.alreadySelected || reportedCareer.value !== selectedValue)
+            throw ambiguous();
+        }
+      }
+    } else if (
+      concordia &&
+      findConcordiaAuditGenerateAction(html) &&
+      !findPeopleSoftAction(html, "_EXPAND_ALL")
+    ) {
+      throw new HayzenRpcError(
+        "Unavailable",
+        "Could not identify a career selector for academic requirements.",
+      );
+    }
     const form = parsePeopleSoftForm(html);
     const expand = findPeopleSoftAction(html, "_EXPAND_ALL");
+    if (concordia && expand && !form)
+      throw new HayzenRpcError("Unavailable", "Academic requirements expansion form is missing.");
     if (form && expand) {
       emit({
         platform: "uachieve_audit",
@@ -932,9 +1001,34 @@ export async function syncPeopleSoftAudit(
       }
       html = expanded.html;
     }
+    const finalCareer =
+      concordia && hasConcordiaAuditCareerSelector(html)
+        ? parseConcordiaAuditCareer(html)
+        : undefined;
+    if (
+      finalCareer !== undefined &&
+      (!finalCareer?.alreadySelected ||
+        (expectedCareerValue !== undefined && finalCareer.value !== expectedCareerValue))
+    )
+      throw new HayzenRpcError(
+        "Unavailable",
+        "Could not confirm the degree-bearing academic career of the report.",
+      );
+    if (concordia && hasCollapsedPeopleSoftAuditSections(html))
+      throw new HayzenRpcError(
+        "Unavailable",
+        "Academic requirements report still contains collapsed sections.",
+      );
     const sourceId = "src_ps_audit" as SourceId;
-    const summary = parsePeopleSoftAcademicRequirements(html, sourceId);
+    const summary = parsePeopleSoftAcademicRequirements(html, sourceId, {
+      inferStatusFromCreditProgress: concordia,
+    });
     if (summary.requirements.length === 0) {
+      if (universityId === "concordia")
+        throw new HayzenRpcError(
+          "Unavailable",
+          "No readable requirements were found in the Concordia audit.",
+        );
       return await save(
         { kind: "connected", syncedAt, courseCount: 0 },
         "Connected to academic requirements (no report found yet).",

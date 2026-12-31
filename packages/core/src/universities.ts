@@ -671,6 +671,12 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         examSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_EXAM_L.GBL",
         courseHistory: "SA_LEARNER_SERVICES.SSS_MY_CRSEHIST.GBL",
       },
+      audit: {
+        driver: "peoplesoft_cs",
+        origin: "https://campus.concordia.ca",
+        componentBase: "/psc/pscsprd/EMPLOYEE/SA/c/",
+        academicRequirements: "SA_LEARNER_SERVICES.SAA_SS_DPR_ADB.GBL",
+      },
     },
     ontariotechu: {
       id: "ontariotechu",
