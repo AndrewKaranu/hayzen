@@ -62,7 +62,7 @@ To connect later, or to sign in again:
 
    Select **Concordia University (Montreal)**, click **LOGIN** on [Moodle](https://moodle.concordia.ca/moodle/my/) and sign in with your Concordia account. Then click **Sign in again** beside **SIS Portal** to connect the Student Centre separately.
    - **Moodle** syncs active courses and due or closing dates on your timeline. Submitted work may disappear from the timeline. Moodle grades and files do not sync.
-   - **Student Centre** syncs your weekly timetable and official grades from My Course History. Between terms, look for the upcoming schedule on **Today** or open a week in that term on **Calendar**. Degree requirements do not sync.
+   - **Student Centre** syncs your weekly timetable, official grades from My Course History and your declared program when My Academics lists one unambiguous degree-bearing career. Between terms, look for the upcoming schedule on **Today** or open a week in that term on **Calendar**. Degree requirements do not sync.
    - **Exam dates** are experimental. Hayzen checks My Exam Schedule, but no exams were posted during testing. Confirm your dates in the Student Centre.
 
    GPA projections use Concordia's undergraduate 4.3 scale. Hayzen leaves percentages unconverted because the university calendar lists no common cutoffs.

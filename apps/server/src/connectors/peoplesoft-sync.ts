@@ -28,6 +28,7 @@ import {
   parseMcMasterExamSchedule,
   parsePeopleSoftAcademicRequirements,
   parsePeopleSoftAcademicProgram,
+  parseConcordiaAcademicProgram,
   parsePeopleSoftClassSchedule,
   parsePeopleSoftCourseHistory,
   parsePeopleSoftExamSchedule,
@@ -768,7 +769,12 @@ export async function syncPeopleSoftSis(
         if (err instanceof SessionLost) throw err;
         return undefined;
       });
-      const program = page?.status === 200 ? parsePeopleSoftAcademicProgram(page.html) : null;
+      const program =
+        page?.status === 200
+          ? universityId === "concordia"
+            ? parseConcordiaAcademicProgram(page.html)
+            : parsePeopleSoftAcademicProgram(page.html)
+          : null;
       if (program) {
         profile = { registrationWindows: [], ...profile, ...program };
         sources.push({

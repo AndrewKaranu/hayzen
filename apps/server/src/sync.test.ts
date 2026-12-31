@@ -2645,6 +2645,15 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     { id: 1, shortname: "site-1", fullname: "SYN 123 - An example (Fall 2026)" },
     { id: 2, shortname: "INFO", fullname: "FALL 2026 Student resources" },
   ];
+  let programPage = `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tr><td>${[
+    "Institution - Concordia University",
+    "Career - Continuing Education",
+    "Program - Example Non-degree Program",
+    "Career - Undergraduate",
+    "Program - Bachelor of Example Studies",
+  ]
+    .map((entry, index) => psSpan(`#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${index + 1}`, entry))
+    .join("")}</td></tr></table></div>`;
   const bridge: BrightspaceBridge = {
     openSignInWindow: async () => {},
     checkSession: async () => true,
@@ -2673,6 +2682,12 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
           psSpan("CRSE_TERM$0", "Fall 2025") +
           psSpan("CRSE_UNITS$0", "3") +
           psSpan("CRSE_GRADE$0", "D-");
+      } else if (o.path.includes("SSS_MY_ACAD")) {
+        expect(o.expectedOrigin).toBe("https://campus.concordia.ca");
+        expect(o.path).toBe("/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL");
+        expect(o.method).toBe("GET");
+        expect(o.body).toBeUndefined();
+        html = programPage;
       }
       return { status: 200, html, finalUrl: o.expectedOrigin + o.path, redirectedToSso: false };
     },
@@ -2692,6 +2707,22 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
         { courseId: "course_moodle_concordia_1", date: "2026-12-15", startTime: "09:00" },
       ]);
       expect(semester.transcript).toMatchObject([{ finalGrade: "D-", earnedCredits: 3 }]);
+      expect(semester.profile).toMatchObject({
+        program: "Bachelor of Example Studies",
+        level: "Undergraduate",
+        totalEarnedCredits: 3,
+      });
+      expect(semester.sources).toContainEqual(
+        expect.objectContaining({
+          id: "src_ps_academic_program",
+          authority: "official",
+          url: "https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
+        }),
+      );
+      // The later report has ambiguous careers. Keep the prior, source-backed profile intact.
+      programPage = programPage
+        .replace("Career - Continuing Education", "Career - Graduate")
+        .replace("Bachelor of Example Studies", "Bachelor of Changed Studies");
     }
     expect(await store.listArchivedTerms()).toHaveLength(0);
   } finally {

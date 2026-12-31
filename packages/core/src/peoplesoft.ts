@@ -1310,6 +1310,54 @@ export function parsePeopleSoftAcademicProgram(
     : null;
 }
 
+/** Concordia's My Academics shows the declared degree under My Program, separately from
+ * the academic requirements report. Continuing Education is a different career and must
+ * not be mistaken for the student's degree. Do not infer faculty/major from option names.
+ */
+export function parseConcordiaAcademicProgram(
+  html: string,
+): Pick<StudentProfile, "program" | "level" | "college"> | null {
+  const page = psPage(html);
+  const container = page.inner("win0divDERIVED_SSSACAD_SSR_GROUP5");
+  // The raw Classic page can put a hidden field or layout label before the heading.
+  // Scope the heading check to the exact program group, not the beginning of its text.
+  if (!container || !/\bMy Program\b/i.test(stripHtml(container))) return null;
+  const treeHtml = psPage(container).inner("ACE_DERIVED_SSSACAD_SSR_GROUP5");
+  if (!treeHtml) return null;
+  const tree = psPage(treeHtml);
+  // The connector reads the raw Classic PeopleSoft page, not the browser's rendered tree.
+  const entries = tree
+    .idsMatching(/^#ICSetFieldSSS_MY_ACAD\.TREECNTRLFIELD1\.S\d+$/)
+    .map((id) => tree.text(id));
+  let institutionSeen = false;
+  let current: { level: string; programs: string[] } | undefined;
+  const careers: Array<{ level: string; programs: string[] }> = [];
+  for (const entry of entries) {
+    const match = /^(Institution|Career|Program)\s*-\s*(.*)$/.exec(entry);
+    if (!match) continue; // Options and credit programs are not degree names.
+    const [, label, value] = match;
+    if (!value) return null;
+    if (label === "Institution") {
+      if (institutionSeen || value !== "Concordia University") return null;
+      institutionSeen = true;
+    } else if (label === "Career") {
+      if (!institutionSeen) return null;
+      const level = value;
+      if (!/^(?:Undergraduate|Graduate|Continuing Education)$/i.test(level)) return null;
+      current = { level, programs: [] };
+      careers.push(current);
+    } else if (label === "Program") {
+      if (!current) return null;
+      current.programs.push(value);
+    }
+  }
+  const degreeCareers = careers.filter(({ level }) => /^(?:Undergraduate|Graduate)$/i.test(level));
+  if (degreeCareers.length !== 1) return null;
+  const { level, programs } = degreeCareers[0]!;
+  if (programs.length !== 1 || !programs[0] || programs[0].length > 240) return null;
+  return { program: programs[0], level };
+}
+
 /** Reads Western's published progression figures independently of Hayzen's transcript calculations. */
 export function parsePeopleSoftProgression(html: string): StudentProfile["progression"] | null {
   const page = psPage(html);

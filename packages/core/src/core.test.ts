@@ -446,6 +446,7 @@ describe("university grade scales", () => {
     });
     expect(configuredProvidersForUniversity(uni.id)).toEqual(["brightspace", "banner_sis"]);
     expect(uni.lms).toMatchObject({ driver: "moodle_lms", timeZone: "America/Toronto" });
+    expect(uni.sis).toMatchObject({ academicProgram: "SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL" });
     expect(lmsHomeUrl(uni)).toBe("https://moodle.concordia.ca/moodle/my/");
     expect(isSessionLmsHomeUrl(lmsHomeUrl(uni), uni)).toBe(true);
     expect(isSessionLmsHomeUrl("https://moodle.concordia.ca/my/", uni)).toBe(false);
