@@ -895,6 +895,40 @@ describe("Concordia My Academics program", () => {
     });
     expect(parseConcordiaAcademicProgram(western)).toBeNull();
   });
+
+  it("does not accept partial, denied, or inactive copies of My Program", () => {
+    const html = card([institution, ...undergraduate, ...graduate]);
+    const single = card([institution, ...undergraduate]);
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}</form>`)).toEqual({
+      program: "Bachelor of Example Studies",
+      level: "Undergraduate",
+    });
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}`)).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<form name="other">${single}</form>`)).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(html.slice(0, html.indexOf("Career - Graduate"))),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram("You are not authorized for this page" + single),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(`<script>const sample = '${single}';</script>`),
+    ).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<!--${single}-->`)).toBeNull();
+  });
+
+  it("rejects a program when the second career label is malformed", () => {
+    expect(
+      parseConcordiaAcademicProgram(
+        card([
+          institution,
+          "Career - Undergraduate",
+          "Career: Continuing Education",
+          "Program - Example non-degree program",
+        ]),
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("PeopleSoft academic requirements", () => {

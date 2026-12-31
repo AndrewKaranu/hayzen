@@ -2646,7 +2646,7 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     { id: 1, shortname: "site-1", fullname: "SYN 123 - An example (Fall 2026)" },
     { id: 2, shortname: "INFO", fullname: "FALL 2026 Student resources" },
   ];
-  let programPage = `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tr><td>${[
+  const firstProgram = `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tr><td>${[
     "Institution - Concordia University",
     "Career - Continuing Education",
     "Program - Example Non-degree Program",
@@ -2655,6 +2655,11 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
   ]
     .map((entry, index) => psSpan(`#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${index + 1}`, entry))
     .join("")}</td></tr></table></div>`;
+  const changedProgram = firstProgram.replace(
+    "Bachelor of Example Studies",
+    "Bachelor of Changed Studies",
+  );
+  let programPage = firstProgram;
   const bridge: BrightspaceBridge = {
     openSignInWindow: async () => {},
     checkSession: async () => true,
@@ -2728,7 +2733,12 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     const universityId = "concordia";
     await store.updateSettings({ universityId });
     const brightspace = createBrightspaceService({ store, bridge });
-    for (let i = 0; i < 2; i++) {
+    for (const page of [
+      firstProgram,
+      changedProgram.replace("Career - Continuing Education", "Career - Graduate"),
+      changedProgram.slice(0, changedProgram.indexOf("</table>")),
+    ]) {
+      programPage = page;
       await syncUniversityAll({ store, bridge, brightspace, universityId });
       const semester = await store.getSemester();
       expect(semester.termLabel).toBe("Fall 2026");
@@ -2747,14 +2757,11 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
       expect(semester.sources).toContainEqual(
         expect.objectContaining({
           id: "src_ps_academic_program",
+          quote: "Bachelor of Example Studies · Undergraduate",
           authority: "official",
           url: "https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
         }),
       );
-      // The later report has ambiguous careers. Keep the prior, source-backed profile intact.
-      programPage = programPage
-        .replace("Career - Continuing Education", "Career - Graduate")
-        .replace("Bachelor of Example Studies", "Bachelor of Changed Studies");
       expect(semester.degreeAudit).toMatchObject({
         requirements: [
           {

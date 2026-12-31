@@ -16,7 +16,7 @@ import {
   addMcMasterExam,
   buildPeopleSoftPostback,
   computeCgpaSummary,
-  concordiaAuditPage,
+  concordiaStudentCentrePage,
   findConcordiaAuditExpandAction,
   findFluidTargetPath,
   findConcordiaAuditGenerateAction,
@@ -775,12 +775,11 @@ export async function syncPeopleSoftSis(
         if (err instanceof SessionLost) throw err;
         return undefined;
       });
-      const program =
-        page?.status === 200
-          ? universityId === "concordia"
-            ? parseConcordiaAcademicProgram(page.html)
-            : parsePeopleSoftAcademicProgram(page.html)
-          : null;
+      const parseProgram =
+        universityId === "concordia"
+          ? parseConcordiaAcademicProgram
+          : parsePeopleSoftAcademicProgram;
+      const program = page?.status === 200 ? parseProgram(page.html) : null;
       if (program) {
         profile = { registrationWindows: [], ...profile, ...program };
         sources.push({
@@ -920,7 +919,7 @@ export async function syncPeopleSoftAudit(
     const concordia = universityId === "concordia";
     const readPage = (page: string) => {
       if (!concordia) return page;
-      const report = concordiaAuditPage(page);
+      const report = concordiaStudentCentrePage(page);
       const target = parsePeopleSoftForm(report)?.action;
       if (
         target &&
